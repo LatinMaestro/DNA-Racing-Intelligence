@@ -1,0 +1,311 @@
+{
+  "source": "synthetic_fixture",
+  "evaluatedAt": "2026-12-01T00:01:00Z",
+  "maxFieldAgeSeconds": 60,
+  "ownedCoreIds": ["101", "102"],
+  "selections": [
+    {
+      "lane": "free",
+      "mode": "horse",
+      "distanceMetres": 1600,
+      "format": "normal",
+      "coreIds": ["101"]
+    },
+    {
+      "lane": "helix",
+      "mode": "horse",
+      "distanceMetres": 1600,
+      "format": "normal",
+      "coreIds": ["101"]
+    }
+  ],
+  "races": [
+    {
+      "lane": "free",
+      "mode": "horse",
+      "distanceMetres": 1600,
+      "format": "normal",
+      "raceId": "free-weak-field",
+      "status": "open",
+      "gateCount": 5,
+      "filledGateCount": 3,
+      "entrantCoreIds": ["901", "902", "903"],
+      "observedAt": "2026-12-01T00:00:30Z",
+      "evidence": {
+        "dataCurrentThrough": "2026-11-30T00:00:00Z",
+        "freshness": "current",
+        "materialGapMs": 50,
+        "eligibleCandidates": [
+          {
+            "coreId": "101",
+            "eligibilityStatus": "eligible",
+            "mode": "horse",
+            "distanceMeters": 1600,
+            "profile": {
+              "optimisticTimeMs": 57500,
+              "medianTimeMs": 58000,
+              "conservativeTimeMs": 58500,
+              "sampleCount": 12,
+              "sampleStatus": "minimally_analytical"
+            },
+            "historicalStars": {
+              "goldReceived": 0,
+              "goldOpportunities": 0,
+              "blueReceived": 0,
+              "blueOpportunities": 0,
+              "evidenceStatus": "partial",
+              "rationale": ["Synthetic fixture; stars do not change rank."]
+            }
+          },
+          {
+            "coreId": "102",
+            "eligibilityStatus": "eligible",
+            "mode": "horse",
+            "distanceMeters": 1600,
+            "profile": {
+              "optimisticTimeMs": 52500,
+              "medianTimeMs": 53000,
+              "conservativeTimeMs": 53500,
+              "sampleCount": 12,
+              "sampleStatus": "minimally_analytical"
+            },
+            "historicalStars": {
+              "goldReceived": 0,
+              "goldOpportunities": 0,
+              "blueReceived": 0,
+              "blueOpportunities": 0,
+              "evidenceStatus": "partial",
+              "rationale": ["Synthetic fixture; stars do not change rank."]
+            }
+          }
+        ],
+        "opponents": [
+          {
+            "coreId": "901",
+            "identityStatus": "confirmed",
+            "mode": "horse",
+            "distanceMeters": 1600,
+            "profile": {
+              "optimisticTimeMs": 59500,
+              "medianTimeMs": 60000,
+              "conservativeTimeMs": 60500,
+              "sampleCount": 12,
+              "sampleStatus": "minimally_analytical"
+            }
+          },
+          {
+            "coreId": "902",
+            "identityStatus": "confirmed",
+            "mode": "horse",
+            "distanceMeters": 1600,
+            "profile": {
+              "optimisticTimeMs": 61500,
+              "medianTimeMs": 62000,
+              "conservativeTimeMs": 62500,
+              "sampleCount": 12,
+              "sampleStatus": "minimally_analytical"
+            }
+          },
+          {
+            "coreId": "903",
+            "identityStatus": "confirmed",
+            "mode": "horse",
+            "distanceMeters": 1600,
+            "profile": {
+              "optimisticTimeMs": 62500,
+              "medianTimeMs": 63000,
+              "conservativeTimeMs": 63500,
+              "sampleCount": 12,
+              "sampleStatus": "minimally_analytical"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "lane": "free",
+      "mode": "horse",
+      "distanceMetres": 1600,
+      "format": "normal",
+      "raceId": "free-below-half",
+      "status": "open",
+      "gateCount": 5,
+      "filledGateCount": 2,
+      "entrantCoreIds": ["901", "902"],
+      "observedAt": "2026-12-01T00:00:30Z",
+      "evidence": {
+        "dataCurrentThrough": "2026-11-30T00:00:00Z",
+        "freshness": "current",
+        "materialGapMs": 50,
+        "eligibleCandidates": [
+          {
+            "coreId": "101",
+            "eligibilityStatus": "eligible",
+            "mode": "horse",
+            "distanceMeters": 1600,
+            "profile": {
+              "optimisticTimeMs": 57500,
+              "medianTimeMs": 58000,
+              "conservativeTimeMs": 58500,
+              "sampleCount": 12,
+              "sampleStatus": "minimally_analytical"
+            },
+            "historicalStars": {
+              "goldReceived": 0,
+              "goldOpportunities": 0,
+              "blueReceived": 0,
+              "blueOpportunities": 0,
+              "evidenceStatus": "partial",
+              "rationale": ["Synthetic fixture; stars do not change rank."]
+            }
+          },
+          {
+            "coreId": "102",
+            "eligibilityStatus": "eligible",
+            "mode": "horse",
+            "distanceMeters": 1600,
+            "profile": {
+              "optimisticTimeMs": 52500,
+              "medianTimeMs": 53000,
+              "conservativeTimeMs": 53500,
+              "sampleCount": 12,
+              "sampleStatus": "minimally_analytical"
+            },
+            "historicalStars": {
+              "goldReceived": 0,
+              "goldOpportunities": 0,
+              "blueReceived": 0,
+              "blueOpportunities": 0,
+              "evidenceStatus": "partial",
+              "rationale": ["Synthetic fixture; stars do not change rank."]
+            }
+          }
+        ],
+        "opponents": [
+          {
+            "coreId": "901",
+            "identityStatus": "confirmed",
+            "mode": "horse",
+            "distanceMeters": 1600,
+            "profile": {
+              "optimisticTimeMs": 59500,
+              "medianTimeMs": 60000,
+              "conservativeTimeMs": 60500,
+              "sampleCount": 12,
+              "sampleStatus": "minimally_analytical"
+            }
+          },
+          {
+            "coreId": "902",
+            "identityStatus": "confirmed",
+            "mode": "horse",
+            "distanceMeters": 1600,
+            "profile": {
+              "optimisticTimeMs": 61500,
+              "medianTimeMs": 62000,
+              "conservativeTimeMs": 62500,
+              "sampleCount": 12,
+              "sampleStatus": "minimally_analytical"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "lane": "helix",
+      "mode": "horse",
+      "distanceMetres": 1600,
+      "format": "normal",
+      "raceId": "helix-unknown-opponent",
+      "status": "open",
+      "gateCount": 5,
+      "filledGateCount": 3,
+      "entrantCoreIds": ["901", "902", "903"],
+      "observedAt": "2026-12-01T00:00:30Z",
+      "evidence": {
+        "dataCurrentThrough": "2026-11-30T00:00:00Z",
+        "freshness": "current",
+        "materialGapMs": 50,
+        "eligibleCandidates": [
+          {
+            "coreId": "101",
+            "eligibilityStatus": "eligible",
+            "mode": "horse",
+            "distanceMeters": 1600,
+            "profile": {
+              "optimisticTimeMs": 57500,
+              "medianTimeMs": 58000,
+              "conservativeTimeMs": 58500,
+              "sampleCount": 12,
+              "sampleStatus": "minimally_analytical"
+            },
+            "historicalStars": {
+              "goldReceived": 0,
+              "goldOpportunities": 0,
+              "blueReceived": 0,
+              "blueOpportunities": 0,
+              "evidenceStatus": "partial",
+              "rationale": ["Synthetic fixture; stars do not change rank."]
+            }
+          },
+          {
+            "coreId": "102",
+            "eligibilityStatus": "eligible",
+            "mode": "horse",
+            "distanceMeters": 1600,
+            "profile": {
+              "optimisticTimeMs": 52500,
+              "medianTimeMs": 53000,
+              "conservativeTimeMs": 53500,
+              "sampleCount": 12,
+              "sampleStatus": "minimally_analytical"
+            },
+            "historicalStars": {
+              "goldReceived": 0,
+              "goldOpportunities": 0,
+              "blueReceived": 0,
+              "blueOpportunities": 0,
+              "evidenceStatus": "partial",
+              "rationale": ["Synthetic fixture; stars do not change rank."]
+            }
+          }
+        ],
+        "opponents": [
+          {
+            "coreId": "901",
+            "identityStatus": "confirmed",
+            "mode": "horse",
+            "distanceMeters": 1600,
+            "profile": {
+              "optimisticTimeMs": 59500,
+              "medianTimeMs": 60000,
+              "conservativeTimeMs": 60500,
+              "sampleCount": 12,
+              "sampleStatus": "minimally_analytical"
+            }
+          },
+          {
+            "coreId": "902",
+            "identityStatus": "confirmed",
+            "mode": "horse",
+            "distanceMeters": 1600,
+            "profile": {
+              "optimisticTimeMs": 61500,
+              "medianTimeMs": 62000,
+              "conservativeTimeMs": 62500,
+              "sampleCount": 12,
+              "sampleStatus": "minimally_analytical"
+            }
+          },
+          {
+            "coreId": "903",
+            "identityStatus": "unresolved",
+            "mode": "horse",
+            "distanceMeters": 1600,
+            "profile": null
+          }
+        ]
+      }
+    }
+  ]
+}
