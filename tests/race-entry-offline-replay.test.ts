@@ -56,6 +56,44 @@ describe("standalone race-entry synthetic replay", () => {
     expect(replay({ status: "closed" })).toMatchObject({ reason: "not_open" });
   });
 
+  it("drops a provisional pick when the same five-gate race fills", () => {
+    const input = fixture as RaceEntryOfflineReplayInput;
+    const race = input.races[0]!;
+    const first = replayRaceEntryFixtures({ ...input, races: [race] });
+    const next = replayRaceEntryFixtures({
+      ...input,
+      evaluatedAt: "2026-12-01T00:01:20Z",
+      races: [
+        {
+          ...race,
+          observedAt: "2026-12-01T00:01:10Z",
+          filledGateCount: 5,
+          entrantCoreIds: [...race.entrantCoreIds, "904", "905"],
+        },
+      ],
+    });
+
+    expect(first.results[0]).toMatchObject({
+      raceId: race.raceId,
+      filledGates: 3,
+      totalGates: 5,
+      outcome: "provisional_pick",
+      coreId: "101",
+    });
+    expect(next.results[0]).toMatchObject({
+      raceId: race.raceId,
+      filledGates: 5,
+      totalGates: 5,
+      outcome: "skip",
+      reason: "full",
+    });
+    expect(next.results[0]).not.toHaveProperty("coreId");
+    for (const result of [first, next]) {
+      expect(result.queueAllowed).toBe(false);
+      expect(result.gameEntryAllowed).toBe(false);
+    }
+  });
+
   it("skips stale fields, changed opponent identities and any already-entered owned Core", () => {
     expect(replay({ observedAt: "2026-12-01T00:00:00.000Z" })).toMatchObject({
       outcome: "provisional_pick",
