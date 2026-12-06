@@ -1,0 +1,61 @@
+name: One-off DNA active race counts
+on:
+  push:
+    branches: [goku/dna-live-race-read-20261206]
+    paths: [.github/workflows/dna-active-counts-one-off.yml]
+permissions: {}
+concurrency:
+  group: dna-active-counts-one-off-20261206
+  cancel-in-progress: false
+jobs:
+  counts:
+    if: ${{ github.run_attempt == 1 && github.repository == 'LatinMaestro/DNA-Racing-Intelligence' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Read DNA race status counts without exporting data
+        env:
+          DNA_READ_KEY: ${{ secrets.DNA_OPEN_LAB_API_KEY_1 }}
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import collections, datetime, json, os, sys, urllib.error, urllib.request
+          class NoRedirect(urllib.request.HTTPRedirectHandler):
+              def redirect_request(self, req, fp, code, msg, headers, newurl):
+                  return None
+          def fail(reason):
+              print("DNA_ACTIVE_CHECK=" + json.dumps({"ok":False, "reason":reason}, separators=(",",":")))
+              sys.exit(1)
+          key=os.environ.get("DNA_READ_KEY","").strip()
+          if not key:
+              fail("existing GitHub secret not available to job")
+          try:
+              request=urllib.request.Request("https://api.dnaracing.run/fbike/pub/v1/races/active",
+                  headers={"Authorization":"Bearer " + key,"Accept":"application/json"}, method="GET")
+              with urllib.request.build_opener(NoRedirect).open(request, timeout=15) as response:
+                  body=response.read(4000001)
+              if len(body)>4000000:
+                  fail("response exceeded size limit")
+              payload=json.loads(body)
+          except urllib.error.HTTPError as e:
+              fail("provider HTTP " + str(e.code))
+          except Exception:
+              fail("provider transport or JSON error")
+          if not isinstance(payload,dict) or payload.get("status")!="success" or not isinstance(payload.get("result"),list):
+              fail("provider did not return a successful race list")
+          now=datetime.datetime.now(datetime.timezone.utc)
+          kinds={"open","scheduled","live","running","upcoming","pending","fill","filled","ready","starting","soon","waiting","created","closed","finished","cancelled","complete","active"}
+          counts=collections.Counter()
+          future=collections.Counter()
+          for row in payload["result"]:
+              status=str(row.get("status","")).strip().lower() if isinstance(row,dict) else ""
+              status=status if status in kinds else "other"
+              counts[status]+=1
+              try:
+                  start=datetime.datetime.fromisoformat(row["start_time"].replace("Z","+00:00"))
+                  if start>now:
+                      future[status]+=1
+              except (AttributeError,KeyError,TypeError,ValueError):
+                  pass
+          print("DNA_ACTIVE_CHECK=" + json.dumps({"ok":True,"at":now.isoformat(),"total":sum(counts.values()),"statuses":counts,"future_start_by_status":future},separators=(",",":")))
+          PY
