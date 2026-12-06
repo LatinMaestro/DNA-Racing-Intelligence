@@ -13,9 +13,11 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 2
     steps:
-      - name: Read DNA race status counts without exporting data
+      - name: Diagnose DNA auth and read race counts only if authorized
         env:
-          DNA_READ_KEY: ${{ secrets.DNA_OPEN_LAB_API_KEY_1 }}
+          DNA_READ_KEY_1: ${{ secrets.DNA_OPEN_LAB_API_KEY_1 }}
+          DNA_READ_KEY_2: ${{ secrets.DNA_OPEN_LAB_API_KEY_2 }}
+          DNA_READ_KEY_3: ${{ secrets.DNA_OPEN_LAB_API_KEY_3 }}
         shell: bash
         run: |
           python3 - <<'PY'
@@ -23,33 +25,69 @@ jobs:
           class NoRedirect(urllib.request.HTTPRedirectHandler):
               def redirect_request(self, req, fp, code, msg, headers, newurl):
                   return None
-          def fail(reason):
-              print("DNA_ACTIVE_CHECK=" + json.dumps({"ok":False, "reason":reason}, separators=(",",":")))
-              sys.exit(1)
-          key=os.environ.get("DNA_READ_KEY","").strip()
-          if not key:
-              fail("existing GitHub secret not available to job")
-          try:
-              request=urllib.request.Request("https://api.dnaracing.run/fbike/pub/v1/races/active",
-                  headers={"Authorization":"Bearer " + key,"Accept":"application/json"}, method="GET")
-              with urllib.request.build_opener(NoRedirect).open(request, timeout=15) as response:
-                  body=response.read(4000001)
-              if len(body)>4000000:
-                  fail("response exceeded size limit")
-              payload=json.loads(body)
-          except urllib.error.HTTPError as e:
-              fail("provider HTTP " + str(e.code))
-          except Exception:
-              fail("provider transport or JSON error")
-          if not isinstance(payload,dict) or payload.get("status")!="success" or not isinstance(payload.get("result"),list):
-              fail("provider did not return a successful race list")
+          opener=urllib.request.build_opener(NoRedirect)
+          def report(data):
+              print("DNA_READ_DIAGNOSTIC=" + json.dumps(data,separators=(",",":")))
+          def probe(path, method, key):
+              try:
+                  req=urllib.request.Request("https://api.dnaracing.run/fbike/pub/v1"+path,
+                    headers={"Authorization":"Bearer "+ key,"Accept":"application/json"},method=method)
+                  try:
+                      with opener.open(req,timeout=12) as r:
+                          code, headers, raw=r.status,r.headers,r.read(4000001)
+                  except urllib.error.HTTPError as e:
+                      code, headers, raw=e.code,e.headers,e.read(65536)
+              except Exception:
+                  return {"result":"transport_error"},None
+              sample=raw[:65536].lower()
+              if headers.get("cf-mitigated","").lower()=="challenge" or any(x in sample for x in
+                 (b"sorry, you have been blocked",b"automated traffic is not allowed",b"you are unable to access",b"error 1010",b"error 1020")):
+                  return {"http":code,"result":"explicit_access_block"},None
+              try:
+                  q=json.loads(raw) if len(raw)<=4000000 else None
+              except Exception:
+                  q=None
+              if code==429:
+                  return {"http":code,"result":"rate_limited"},None
+              if isinstance(q,dict) and q.get("status")=="success" and 200<=code<300:
+                  return {"http":code,"result":"success"},q.get("result")
+              if isinstance(q,dict) and q.get("status")=="error":
+                  err=str(q.get("err","")).lower()
+                  reason="missing_scope" if "missing required scope" in err else (
+                         "key_inactive_or_invalid" if any(x in err for x in ("revoked","invalid api key","invalid key","tier_dropped","expired key")) else "api_error")
+                  return {"http":code,"result":reason},None
+              return {"http":code,"result":"non_json_or_invalid_response"},None
+          found=None
+          for i in (1,2,3):
+              key=os.environ.get("DNA_READ_KEY_"+str(i),"").strip()
+              if not key:
+                  report({"stage":"auth","slot":i,"result":"binding_absent"})
+                  continue
+              result,data=probe("/test_auth","POST",key)
+              if isinstance(data,dict):
+                  scopes=data.get("scopes")
+                  if isinstance(scopes,list):
+                      result["races_scope"]="races" in scopes
+              report({"stage":"auth","slot":i,**result})
+              if result["result"] in ("explicit_access_block","rate_limited") or (
+                 result.get("http") in (401,403,503) and result["result"]=="non_json_or_invalid_response"):
+                  sys.exit(2)
+              if result["result"]=="success" and result.get("races_scope") is not False:
+                  found=key
+                  break
+          if found is None:
+              sys.exit(3)
+          result,rows=probe("/races/active","GET",found)
+          if not isinstance(rows,list):
+              report({"stage":"active",**result})
+              sys.exit(4)
           now=datetime.datetime.now(datetime.timezone.utc)
-          kinds={"open","scheduled","live","running","upcoming","pending","fill","filled","ready","starting","soon","waiting","created","closed","finished","cancelled","complete","active"}
+          known={"open","scheduled","live","running","upcoming","pending","fill","filled","ready","starting","soon","waiting","created","closed","finished","cancelled","complete","active"}
           counts=collections.Counter()
           future=collections.Counter()
-          for row in payload["result"]:
+          for row in rows:
               status=str(row.get("status","")).strip().lower() if isinstance(row,dict) else ""
-              status=status if status in kinds else "other"
+              status=status if status in known else "other"
               counts[status]+=1
               try:
                   start=datetime.datetime.fromisoformat(row["start_time"].replace("Z","+00:00"))
@@ -57,5 +95,5 @@ jobs:
                       future[status]+=1
               except (AttributeError,KeyError,TypeError,ValueError):
                   pass
-          print("DNA_ACTIVE_CHECK=" + json.dumps({"ok":True,"at":now.isoformat(),"total":sum(counts.values()),"statuses":counts,"future_start_by_status":future},separators=(",",":")))
+          report({"stage":"active","result":"success","at":now.isoformat(),"total":len(rows),"statuses":counts,"future_start_by_status":future})
           PY
