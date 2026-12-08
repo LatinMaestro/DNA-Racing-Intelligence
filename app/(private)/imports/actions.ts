@@ -40,6 +40,12 @@ import {
   singleRaceMergeUploadKeys,
 } from "@/lib/single-race-merge-preview-policy";
 
+import {
+  readSingleRaceMergePreviewStatus,
+  type SingleRaceMergePreviewReference,
+  type SingleRaceMergePreviewFileReference,
+} from "@/lib/single-race-merge-preview-status";
+
 const UPLOAD_TARGET_LIFETIME_MILLISECONDS = 15 * 60 * 1000;
 const RACE_MERGE_SOURCE_EVIDENCE_PREFIX = "race-merge-outcome-source-v1";
 const RACE_MERGE_SOURCE_EVIDENCE_FILE_COUNT = 8;
@@ -502,6 +508,50 @@ export async function completeSingleRaceMergePreviewAction(
     throw new Error("Race Merge completion reference is invalid.");
   }
   return completeOwnerImportUpload(input, ownerActionDependencies());
+}
+
+function singleRaceMergePreviewStatusDependencies() {
+  return {
+    enabled: singleRaceMergePreviewEnabled(process.env),
+    configuredOwnerId: process.env.AUTHORIZED_CLERK_USER_ID,
+    resolveAuthenticatedOwnerId: () =>
+      authenticatedClerkOwnerId({
+        environment: {
+          publishableKey: process.env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY,
+          secretKey: process.env.CLERK_SECRET_KEY,
+        },
+      }),
+    databaseUrl: process.env.DATABASE_URL,
+    databaseOwnerId: process.env.DNA_DATABASE_OWNER_ID,
+    runtimeRole: process.env.DNA_DATABASE_RUNTIME_ROLE,
+  };
+}
+
+export async function checkSingleRaceMergePreviewStatusAction(
+  reference: SingleRaceMergePreviewReference,
+) {
+  return readSingleRaceMergePreviewStatus(
+    () => reference,
+    singleRaceMergePreviewStatusDependencies(),
+  );
+}
+
+export async function recoverSingleRaceMergePreviewStatusAction(
+  candidate: ImportUploadCandidate,
+) {
+  return readSingleRaceMergePreviewStatus(
+    (): SingleRaceMergePreviewFileReference => {
+      const { file, keys } = requireSingleRaceMergeCandidate([candidate]);
+      return {
+        uploadIdempotencyKey: keys.begin,
+        uploadRequestFingerprint: importUploadRequestFingerprint({
+          idempotencyKey: keys.begin,
+          files: [file],
+        }),
+      };
+    },
+    singleRaceMergePreviewStatusDependencies(),
+  );
 }
 
 export async function confirmImportUpdateAction(

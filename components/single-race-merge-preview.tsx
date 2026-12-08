@@ -3,7 +3,9 @@
 import { useRef, useState } from "react";
 import {
   beginSingleRaceMergePreviewAction,
+  checkSingleRaceMergePreviewStatusAction,
   completeSingleRaceMergePreviewAction,
+  recoverSingleRaceMergePreviewStatusAction,
 } from "@/app/(private)/imports/actions";
 import { uploadReservedImportFiles } from "@/lib/import-direct-upload-client";
 import {
@@ -11,11 +13,71 @@ import {
   singleRaceMergeUploadKeys,
 } from "@/lib/single-race-merge-preview-policy";
 
+import type { ImportUploadCandidate } from "@/lib/import-upload-intake-service";
+import type {
+  SingleRaceMergePreviewReference,
+  SingleRaceMergePreviewStatus,
+} from "@/lib/single-race-merge-preview-status";
+
 export function SingleRaceMergePreview() {
   const [file, setFile] = useState<File | null>(null);
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState("");
   const pending = useRef(false);
+  const [previewReference, setPreviewReference] =
+    useState<SingleRaceMergePreviewReference | null>(null);
+  const fileInput = useRef<HTMLInputElement>(null);
+
+  const [recoveryCandidate, setRecoveryCandidate] =
+    useState<ImportUploadCandidate | null>(null);
+
+  function showStatus(result: SingleRaceMergePreviewStatus) {
+    switch (result.status) {
+      case "queued":
+        setStatus("Your CSV is still queued for private preview.");
+        break;
+      case "processing":
+        setStatus("Private preview is processing.");
+        break;
+      case "ready":
+        setStatus(
+          "Private preview prepared. This status check does not show whether it was applied to race history.",
+        );
+        break;
+      case "blocked":
+        setStatus(
+          `Private preview found ${result.blockingIssueCount} blocking issues.`,
+        );
+        break;
+      case "failed":
+        setStatus("Private preview could not be prepared.");
+        break;
+      default:
+        setStatus("Private preview status is unavailable.");
+    }
+  }
+
+  async function checkStatus() {
+    if ((!previewReference && !recoveryCandidate) || pending.current) return;
+    pending.current = true;
+    setBusy(true);
+    try {
+      if (previewReference) {
+        showStatus(
+          await checkSingleRaceMergePreviewStatusAction(previewReference),
+        );
+      } else if (recoveryCandidate) {
+        showStatus(
+          await recoverSingleRaceMergePreviewStatusAction(recoveryCandidate),
+        );
+      }
+    } catch {
+      setStatus("Private preview status is unavailable.");
+    } finally {
+      pending.current = false;
+      setBusy(false);
+    }
+  }
 
   async function prepare() {
     if (!file || pending.current) return;
@@ -47,6 +109,17 @@ export function SingleRaceMergePreview() {
         byteLength: file.size,
         sha256,
       };
+      const existing =
+        await recoverSingleRaceMergePreviewStatusAction(candidate);
+      if (existing.status !== "not_found") {
+        if (existing.status !== "unavailable") {
+          setRecoveryCandidate(candidate);
+          setFile(null);
+          if (fileInput.current) fileInput.current.value = "";
+        }
+        showStatus(existing);
+        return;
+      }
       const reservation = await beginSingleRaceMergePreviewAction({
         idempotencyKey: keys.begin,
         files: [candidate],
@@ -102,7 +175,12 @@ export function SingleRaceMergePreview() {
         setStatus(
           "Your CSV is queued for private review. Race history has not changed.",
         );
+        setPreviewReference({
+          uploadBatchId: reservation.uploadBatchId,
+          uploadRequestFingerprint: reservation.requestFingerprint,
+        });
         setFile(null);
+        if (fileInput.current) fileInput.current.value = "";
       } else {
         setStatus(
           "A preview was not confirmed. Retry the same file after checking the import service.",
@@ -137,11 +215,14 @@ export function SingleRaceMergePreview() {
         Race Merge CSV
       </label>
       <input
+        ref={fileInput}
         id="single-race-merge-file"
         accept=".csv,text/csv"
         type="file"
         disabled={busy}
         onChange={(event) => {
+          setPreviewReference(null);
+          setRecoveryCandidate(null);
           setFile(event.currentTarget.files?.item(0) ?? null);
           setStatus("");
         }}
@@ -152,8 +233,18 @@ export function SingleRaceMergePreview() {
         onClick={() => void prepare()}
         className="ml-2 rounded-lg border border-[var(--border)] px-4 py-2 text-sm font-semibold disabled:opacity-60"
       >
-        {busy ? "Preparing…" : "Prepare private preview"}
+        Prepare or resume private preview
       </button>
+      {previewReference || recoveryCandidate ? (
+        <button
+          type="button"
+          disabled={busy}
+          onClick={() => void checkStatus()}
+          className="ml-2 rounded-lg border border-[var(--border)] px-4 py-2 text-sm font-semibold disabled:opacity-60"
+        >
+          Check preview status
+        </button>
+      ) : null}
       <p role="status" className="mt-3 text-sm">
         {status}
       </p>
