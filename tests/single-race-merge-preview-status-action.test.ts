@@ -169,7 +169,7 @@ describe("recover the existing preview from the exact local file", () => {
     auth.mockResolvedValue("other-owner");
     const adversarialCandidate = {
       ...testCandidate,
-      get sha256() {
+      get sha256(): string {
         throw new Error("must not inspect");
       },
     };
