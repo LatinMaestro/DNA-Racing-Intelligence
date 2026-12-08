@@ -150,6 +150,63 @@ describe("check private single-CSV preview status", () => {
       "prepared.upload_manifest_fingerprint_sha256 = processing.upload_manifest_fingerprint_sha256",
     );
   });
+  it("returns only reconciled parser counts on an exact completed preview", async () => {
+    setEnvironment();
+    const counts = {
+      source_rows: "6",
+      accepted_rows: "4",
+      rejected_rows: "2",
+      warning_rows: "1",
+    };
+    const ready = {
+      dispatch_state: "queued",
+      processing_state: "complete",
+      confirmable: true,
+      blocking_issue_count: 0,
+    };
+    const expected = {
+      sourceRows: 6,
+      acceptedRows: 4,
+      rejectedRows: 2,
+      warningRows: 1,
+    };
+    replyWith([{ ...ready, ...counts, preview_id: privateCopy }]);
+    await expect(
+      checkSingleRaceMergePreviewStatusAction(reference),
+    ).resolves.toEqual({ status: "ready", summary: expected });
+    const [sql] = query.mock.calls[1]!;
+    expect(sql).toContain(
+      "object.preview_dispatch_id = prepared.preview_dispatch_id",
+    );
+    expect(sql).toContain("batch.checksum_sha256 = file.sha256");
+    expect(sql).toContain("HAVING count(*) = 1");
+    for (const invalid of [
+      { accepted_rows: "5" },
+      { warning_rows: "7" },
+      { source_rows: "9007199254740992" },
+      { accepted_rows: null },
+    ]) {
+      replyWith([{ ...ready, ...counts, ...invalid }]);
+      await expect(
+        checkSingleRaceMergePreviewStatusAction(reference),
+      ).resolves.toEqual({ status: "ready" });
+    }
+    replyWith([{ ...ready, ...counts, processing_state: "processing" }]);
+    await expect(
+      checkSingleRaceMergePreviewStatusAction(reference),
+    ).resolves.toEqual({ status: "processing" });
+    replyWith([
+      { ...ready, ...counts, confirmable: false, blocking_issue_count: 2 },
+    ]);
+    await expect(
+      checkSingleRaceMergePreviewStatusAction(reference),
+    ).resolves.toEqual({
+      status: "blocked",
+      blockingIssueCount: 2,
+      summary: expected,
+    });
+  });
+
   it("treats no matched owner or batch/fingerprint as not found and sanitizes read errors", async () => {
     setEnvironment();
     replyWith([]);

@@ -17,12 +17,16 @@ import type { ImportUploadCandidate } from "@/lib/import-upload-intake-service";
 import type {
   SingleRaceMergePreviewReference,
   SingleRaceMergePreviewStatus,
+  SingleRaceMergePreviewSummary,
 } from "@/lib/single-race-merge-preview-status";
 
 export function SingleRaceMergePreview() {
   const [file, setFile] = useState<File | null>(null);
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState("");
+  const [summary, setSummary] = useState<SingleRaceMergePreviewSummary | null>(
+    null,
+  );
   const pending = useRef(false);
   const [previewReference, setPreviewReference] =
     useState<SingleRaceMergePreviewReference | null>(null);
@@ -32,6 +36,7 @@ export function SingleRaceMergePreview() {
     useState<ImportUploadCandidate | null>(null);
 
   function showStatus(result: SingleRaceMergePreviewStatus) {
+    setSummary("summary" in result ? (result.summary ?? null) : null);
     switch (result.status) {
       case "queued":
         setStatus("Your CSV is still queued for private preview.");
@@ -59,6 +64,7 @@ export function SingleRaceMergePreview() {
 
   async function checkStatus() {
     if ((!previewReference && !recoveryCandidate) || pending.current) return;
+    setSummary(null);
     pending.current = true;
     setBusy(true);
     try {
@@ -89,6 +95,7 @@ export function SingleRaceMergePreview() {
       setStatus("Select one non-empty Race Merge CSV of 100 MB or less.");
       return;
     }
+    setSummary(null);
     pending.current = true;
     setBusy(true);
     setStatus("Checking the selected file…");
@@ -221,6 +228,7 @@ export function SingleRaceMergePreview() {
         type="file"
         disabled={busy}
         onChange={(event) => {
+          setSummary(null);
           setPreviewReference(null);
           setRecoveryCandidate(null);
           setFile(event.currentTarget.files?.item(0) ?? null);
@@ -235,6 +243,24 @@ export function SingleRaceMergePreview() {
       >
         Prepare or resume private preview
       </button>
+      {summary ? (
+        <div className="mt-3 text-sm">
+          <p className="font-semibold">CSV validation summary</p>
+          <dl className="mt-1 grid grid-cols-2 gap-x-4 gap-y-1">
+            <dt>Rows checked</dt>
+            <dd>{summary.sourceRows}</dd>
+            <dt>Passed validation</dt>
+            <dd>{summary.acceptedRows}</dd>
+            <dt>Did not pass validation</dt>
+            <dd>{summary.rejectedRows}</dd>
+            <dt>Rows with warnings</dt>
+            <dd>{summary.warningRows}</dd>
+          </dl>
+          <p className="mt-1">
+            These are CSV row counts, not races added to history.
+          </p>
+        </div>
+      ) : null}
       {previewReference || recoveryCandidate ? (
         <button
           type="button"

@@ -19,17 +19,23 @@ export type SingleRaceMergePreviewFileReference = Readonly<{
 type PreviewReference =
   SingleRaceMergePreviewReference | SingleRaceMergePreviewFileReference;
 
+export type SingleRaceMergePreviewSummary = Readonly<{
+  sourceRows: number;
+  acceptedRows: number;
+  rejectedRows: number;
+  warningRows: number;
+}>;
+
 export type SingleRaceMergePreviewStatus =
   | Readonly<{
-      status:
-        | "unavailable"
-        | "not_found"
-        | "queued"
-        | "processing"
-        | "failed"
-        | "ready";
+      status: "unavailable" | "not_found" | "queued" | "processing" | "failed";
     }>
-  | Readonly<{ status: "blocked"; blockingIssueCount: number }>;
+  | Readonly<{ status: "ready"; summary?: SingleRaceMergePreviewSummary }>
+  | Readonly<{
+      status: "blocked";
+      blockingIssueCount: number;
+      summary?: SingleRaceMergePreviewSummary;
+    }>;
 
 type DatabaseInput = Readonly<{
   databaseUrl: string;
@@ -45,7 +51,9 @@ type DatabaseInput = Readonly<{
 
 const readStatusSql = `
 SELECT dispatch.state AS dispatch_state, processing.state AS processing_state,
-       prepared.confirmable, prepared.blocking_issue_count
+       prepared.confirmable, prepared.blocking_issue_count,
+       staged.source_rows::text, staged.accepted_rows::text,
+       staged.rejected_rows::text, staged.warning_rows::text
 FROM dna.import_upload_batch upload
 JOIN dna.app_owner owner
   ON owner.id = upload.owner_id AND owner.clerk_user_id = $2
@@ -65,6 +73,27 @@ LEFT JOIN dna.import_prepared_preview prepared
   AND prepared.upload_batch_id = upload.id
   AND prepared.upload_request_fingerprint_sha256 = upload.request_fingerprint_sha256
   AND prepared.upload_manifest_fingerprint_sha256 = processing.upload_manifest_fingerprint_sha256
+LEFT JOIN LATERAL (
+  SELECT min(batch.source_rows) AS source_rows,
+    min(batch.accepted_rows) AS accepted_rows,
+    min(batch.rejected_rows) AS rejected_rows,
+    min(batch.warning_rows) AS warning_rows
+  FROM dna.import_verified_upload_object object
+  JOIN dna.import_upload_file file
+    ON file.owner_id = object.owner_id AND file.id = object.upload_file_id
+    AND file.upload_batch_id = upload.id AND file.source_family = 'race_merge'
+    AND object.advertised_byte_length = file.byte_length
+    AND (object.provider_sha256 IS NULL OR object.provider_sha256 = file.sha256)
+  JOIN dna.import_batch batch
+    ON batch.owner_id = file.owner_id AND batch.id = file.id
+    AND batch.source_type = file.source_family AND batch.checksum_sha256 = file.sha256
+    AND batch.raw_object_key = object.object_id AND batch.status = 'validating'
+  WHERE object.owner_id = prepared.owner_id
+    AND object.upload_batch_id = prepared.upload_batch_id
+    AND object.preview_dispatch_id = prepared.preview_dispatch_id
+    AND prepared.file_count = 1 AND prepared.source_family_count = 1
+  HAVING count(*) = 1
+) staged ON true
 WHERE upload.owner_id = $1::uuid
   AND (
     ($3::uuid IS NOT NULL AND $6::text IS NULL AND upload.id = $3::uuid)
@@ -78,7 +107,10 @@ WHERE upload.owner_id = $1::uuid
       'dna.import_upload_batch'::regclass,
       'dna.import_preview_dispatch'::regclass,
       'dna.import_preview_processing'::regclass,
-      'dna.import_prepared_preview'::regclass
+      'dna.import_prepared_preview'::regclass,
+      'dna.import_verified_upload_object'::regclass,
+      'dna.import_upload_file'::regclass,
+      'dna.import_batch'::regclass
     )
     AND NOT (table_class.relrowsecurity AND table_class.relforcerowsecurity)
   )
@@ -115,6 +147,29 @@ async function readStatusRows(
   );
   if (!rows) throw new Error("Preview status read returned no result set.");
   return rows;
+}
+
+function readPreparedSummary(
+  row: Record<string, unknown>,
+): SingleRaceMergePreviewSummary | null {
+  function count(value: unknown): number {
+    return typeof value === "string" && /^(0|[1-9][0-9]{0,15})$/u.test(value)
+      ? Number(value)
+      : Number.NaN;
+  }
+  const sourceRows = count(row.source_rows);
+  const acceptedRows = count(row.accepted_rows);
+  const rejectedRows = count(row.rejected_rows);
+  const warningRows = count(row.warning_rows);
+  if (
+    ![sourceRows, acceptedRows, rejectedRows, warningRows].every(
+      Number.isSafeInteger,
+    ) ||
+    acceptedRows + rejectedRows !== sourceRows ||
+    warningRows > sourceRows
+  )
+    return null;
+  return { sourceRows, acceptedRows, rejectedRows, warningRows };
 }
 
 export async function readSingleRaceMergePreviewStatus(
@@ -187,8 +242,10 @@ export async function readSingleRaceMergePreviewStatus(
       return { status: "unavailable" };
     const row = rows[0] as Record<string, unknown>;
     if (row.processing_state === "complete") {
+      const summary = readPreparedSummary(row);
+      const counts = summary === null ? {} : { summary };
       if (row.confirmable === true && row.blocking_issue_count === 0)
-        return { status: "ready" };
+        return { status: "ready", ...counts };
       if (
         row.confirmable === false &&
         typeof row.blocking_issue_count === "number" &&
@@ -198,6 +255,7 @@ export async function readSingleRaceMergePreviewStatus(
         return {
           status: "blocked",
           blockingIssueCount: row.blocking_issue_count,
+          ...counts,
         };
       return { status: "unavailable" };
     }
