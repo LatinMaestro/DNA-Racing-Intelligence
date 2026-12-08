@@ -569,10 +569,10 @@ export function createNeonActiveDnaCoreRaceHistoryGenerationReadRepository(input
 
 export function neonActiveDnaCoreRaceHistoryGenerationReadRepositoryFromEnvironment(
   environment: Readonly<{
-    databaseUrl?: string;
-    databaseOwnerId?: string;
-    ownerId?: string;
-    runtimeRole?: string;
+    databaseUrl?: string | undefined;
+    databaseOwnerId?: string | undefined;
+    ownerId?: string | undefined;
+    runtimeRole?: string | undefined;
   }>,
 ): ActiveSelectedDnaCoreRaceHistoryReadRepository | null {
   if (

@@ -17,6 +17,11 @@ on:
         required: true
         default: false
         type: boolean
+      enable_single_race_merge_preview:
+        description: Enable the one-file CSV staging control on only this protected Preview
+        required: true
+        default: false
+        type: boolean
 
 permissions:
   contents: read
@@ -60,25 +65,30 @@ jobs:
     steps:
       - name: Require exact main and explicit Preview deployment arm
         shell: bash
+        env:
+          EXPECTED_MAIN_SHA: ${{ inputs.expected_main_sha }}
+          DEPLOY_PROTECTED_PREVIEW: ${{ inputs.deploy_protected_preview }}
+          SYNCHRONIZE_PREVIEW_RUNTIME: ${{ inputs.synchronize_preview_runtime }}
         run: |
           if [[ "${GITHUB_REF}" != "refs/heads/main" ]]; then
             echo "This deployment may only run from main."
             exit 1
           fi
-          if [[ "${{ inputs.deploy_protected_preview }}" != "true" ]]; then
+          if [[ "${DEPLOY_PROTECTED_PREVIEW:-}" != "true" ]]; then
             echo "The protected private Preview deployment was not explicitly armed."
             exit 1
           fi
-          if [[ "${{ inputs.synchronize_preview_runtime }}" != "true" ]]; then
+          if [[ "${SYNCHRONIZE_PREVIEW_RUNTIME:-}" != "true" ]]; then
             echo "The protected Preview runtime synchronization was not explicitly armed."
             exit 1
           fi
-          if [[ "${{ inputs.expected_main_sha }}" != "${GITHUB_SHA}" ]]; then
-            echo "The requested release candidate does not match this workflow head."
+          if [[ ! "${EXPECTED_MAIN_SHA:-}" =~ ^[0-9a-f]{40}$ ]] ||
+             [[ ! "${GITHUB_SHA:-}" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "The requested release candidate and workflow head must be full lowercase commit identities."
             exit 1
           fi
-          if [[ ! "${GITHUB_SHA}" =~ ^[0-9a-f]{40}$ ]]; then
-            echo "The workflow head is not a full commit identity."
+          if [[ "${EXPECTED_MAIN_SHA}" != "${GITHUB_SHA}" ]]; then
+            echo "The requested release candidate does not match this workflow head."
             exit 1
           fi
       - name: Checkout exact accepted head
@@ -170,6 +180,81 @@ jobs:
             { mode: 0o600 },
           );
           NODE
+      - name: Require private Vercel project and R2 bucket before any Preview mutation
+        shell: bash
+        run: |
+          node --input-type=module <<'NODE'
+          const { VERCEL_PROJECT_ID: projectId, VERCEL_ORG_ID: teamId, VERCEL_TOKEN: token } = process.env;
+          if (!projectId || !teamId || !token) throw new Error("Missing Vercel project verification inputs.");
+
+          const url = new URL(`https://api.vercel.com/v9/projects/${encodeURIComponent(projectId)}`);
+          url.searchParams.set("teamId", teamId);
+          const response = await fetch(url, {
+            method: "GET",
+            headers: { Authorization: `Bearer ${token}` },
+            redirect: "error",
+            signal: AbortSignal.timeout(15_000),
+          });
+          if (!response.ok) throw new Error("Could not verify the Vercel project protection settings.");
+
+          const project = await response.json();
+          const scopes = new Set(["all_except_custom_domains", "preview", "all", "prod_deployment_urls_and_all_previews"]);
+          if (project?.id !== projectId || project?.accountId !== teamId ||
+              !scopes.has(project?.ssoProtection?.deploymentType)) {
+            throw new Error("The linked Vercel project did not prove Preview authentication.");
+          }
+          const accountId = process.env.CLOUDFLARE_ACCOUNT_ID ?? "";
+          const apiToken = process.env.CLOUDFLARE_API_TOKEN ?? "";
+          const bucketName = process.env.DNA_R2_BUCKET_NAME ?? "";
+          if (!/^[a-f0-9]{32}$/u.test(accountId) || !apiToken || bucketName !== "dna-racing-import-preview") {
+            throw new Error("Missing exact private R2 bucket inspection authority.");
+          }
+          const privacyApiBase =
+            "https://api.cloudflare.com/client/v4/accounts/" +
+            accountId +
+            "/r2/buckets/" +
+            encodeURIComponent(bucketName);
+          const privacyHeaders = {
+            Accept: "application/json",
+            Authorization: "Bearer " + apiToken,
+          };
+
+          async function readPrivacy(path) {
+            const response = await fetch(privacyApiBase + path, {
+              method: "GET",
+              headers: privacyHeaders,
+              cache: "no-store",
+              redirect: "error",
+              signal: AbortSignal.timeout(15_000),
+            });
+            let body;
+            try {
+              body = await response.json();
+            } catch {
+              throw new Error("Cloudflare R2 privacy response is invalid.");
+            }
+            if (!response.ok || body?.success !== true) {
+              throw new Error("Cloudflare R2 privacy verification failed.");
+            }
+            return body.result;
+          }
+
+          const [managed, custom] = await Promise.all([
+            readPrivacy("/domains/managed"),
+            readPrivacy("/domains/custom"),
+          ]);
+          if (
+            managed?.enabled !== false ||
+            !Array.isArray(custom?.domains) ||
+            custom.domains.length !== 0
+          ) {
+            throw new Error(
+              "The exact R2 bucket did not prove private managed and custom domains.",
+            );
+          }
+
+          console.log("Verified private Vercel project and R2 bucket without changing settings.");
+          NODE
       - name: Synchronize bounded Preview runtime configuration without exposure
         shell: bash
         run: |
@@ -185,14 +270,125 @@ jobs:
       - name: Build and deploy isolated Preview remotely
         id: deploy
         shell: bash
+        env:
+          DNA_SINGLE_RACE_MERGE_PREVIEW_ENABLED: ${{ inputs.enable_single_race_merge_preview }}
         run: |
-          url="$(vercel deploy --yes --token="${VERCEL_TOKEN}")"
-          if [[ ! "${url}" =~ ^https://[^/]+\.vercel\.app$ ]]; then
+          case "${DNA_SINGLE_RACE_MERGE_PREVIEW_ENABLED:-}" in
+            true|false) ;;
+            *) echo "The one-file CSV Preview flag is not a boolean."; exit 1 ;;
+          esac
+          invocation="$(node -p 'require("node:crypto").randomBytes(16).toString("hex")')"
+          url="$(vercel deploy --yes --target=preview \
+            --meta "grovekindPreviewInvocation=${invocation}" \
+            --meta "grovekindPreviewHead=${GITHUB_SHA}" \
+            --env "DNA_SINGLE_RACE_MERGE_PREVIEW_ENABLED=${DNA_SINGLE_RACE_MERGE_PREVIEW_ENABLED}" \
+            --token="${VERCEL_TOKEN}")"
+          if [[ ! "${url}" =~ ^https://[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.vercel\.app$ ]]; then
             echo "The deployment command did not return a valid Preview URL."
             exit 1
           fi
           echo "url=${url}" >> "${GITHUB_OUTPUT}"
+          echo "invocation=${invocation}" >> "${GITHUB_OUTPUT}"
           echo "Created the isolated protected Preview deployment."
+      - name: Verify deployment is ready and private
+        shell: bash
+        env:
+          PREVIEW_URL: ${{ steps.deploy.outputs.url }}
+        run: |
+          vercel inspect "${PREVIEW_URL}" \
+            --wait --timeout=10m --token="${VERCEL_TOKEN}"
+          headers="$(mktemp)"
+          trap 'rm -f "${headers}"' EXIT
+          for path in / /imports; do
+            status="$(curl --silent --show-error --output /dev/null \
+              --dump-header "${headers}" \
+              --write-out '%{http_code}' "${PREVIEW_URL}${path}")"
+            case "${status}" in
+              401|403) ;;
+              302|303|307|308)
+                location="$(awk '
+                  index(tolower($0), "location:") == 1 {
+                    sub(/^[^:]*:[[:space:]]*/, "")
+                    sub(/\r$/, "")
+                    print
+                    exit
+                  }
+                ' "${headers}")"
+                case "${location}" in
+                  https://vercel.com/login*|https://vercel.com/sso-api*) ;;
+                  *)
+                    echo "The Preview redirected without a verified Vercel authentication challenge."
+                    exit 1
+                    ;;
+                esac
+                ;;
+              *)
+                echo "The Preview did not fail closed to an unauthenticated request to ${path} (HTTP ${status})."
+                exit 1
+                ;;
+            esac
+          done
+          echo "Verified the Preview is ready and unauthenticated access is blocked."
+      - name: Require Vercel project Preview authentication
+        shell: bash
+        env:
+          PREVIEW_URL: ${{ steps.deploy.outputs.url }}
+          PREVIEW_INVOCATION: ${{ steps.deploy.outputs.invocation }}
+        run: |
+          node --input-type=module <<'NODE'
+          const { VERCEL_PROJECT_ID: projectId, VERCEL_ORG_ID: teamId, VERCEL_TOKEN: token } = process.env;
+          if (!projectId || !teamId || !token) throw new Error("Missing Vercel project verification inputs.");
+
+          const preview = process.env.PREVIEW_URL ?? "";
+          if (!/^https:\/\/[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.vercel\.app$/.test(preview)) {
+            throw new Error("Expected one canonical generated Vercel deployment hostname.");
+          }
+          const hostname = new URL(preview).hostname;
+          const invocation = process.env.PREVIEW_INVOCATION ?? "";
+          const head = process.env.GITHUB_SHA ?? "";
+          if (!/^[a-f0-9]{32}$/.test(invocation) || !/^[a-f0-9]{40}$/.test(head)) {
+            throw new Error("Missing valid current Preview invocation evidence.");
+          }
+          const url = new URL(`https://api.vercel.com/v9/projects/${encodeURIComponent(projectId)}`);
+          url.searchParams.set("teamId", teamId);
+          const response = await fetch(url, {
+            method: "GET",
+            headers: { Authorization: `Bearer ${token}` },
+            redirect: "error",
+            signal: AbortSignal.timeout(15_000),
+          });
+          if (!response.ok) throw new Error("Could not verify the Vercel project protection settings.");
+
+          const project = await response.json();
+          const scopes = new Set(["all_except_custom_domains", "preview", "all", "prod_deployment_urls_and_all_previews"]);
+          if (project?.id !== projectId || project?.accountId !== teamId ||
+              !scopes.has(project?.ssoProtection?.deploymentType)) {
+            throw new Error("The linked Vercel project did not prove Preview authentication.");
+          }
+          const deploymentsUrl = new URL("https://api.vercel.com/v7/deployments");
+          deploymentsUrl.search = new URLSearchParams({ projectId, teamId, limit: "20" });
+          const deploymentsResponse = await fetch(deploymentsUrl, {
+            method: "GET",
+            headers: { Authorization: `Bearer ${token}` },
+            redirect: "error",
+            signal: AbortSignal.timeout(15_000),
+          });
+          if (!deploymentsResponse.ok) throw new Error("Could not attest the exact Vercel deployment hostname.");
+          const inventory = await deploymentsResponse.json();
+          const matches = Array.isArray(inventory?.deployments)
+            ? inventory.deployments.filter((entry) => entry?.url === hostname)
+            : [];
+          const [deployment] = matches;
+          if (matches.length !== 1 || !/^dpl_[A-Za-z0-9]+$/.test(deployment.uid ?? "") ||
+              deployment.projectId !== projectId || deployment.readyState !== "READY" ||
+              (deployment.target !== null && deployment.target !== "preview") ||
+              deployment.customEnvironment != null ||
+              deployment.meta?.grovekindPreviewInvocation !== invocation ||
+              deployment.meta?.grovekindPreviewHead !== head) {
+            throw new Error("The generated hostname did not identify one ready Preview of the linked Vercel project.");
+          }
+          console.log("Verified provider-configured Preview authentication and exact generated deployment hostname.");
+          NODE
       - name: Configure exact-origin private R2 browser upload CORS
         shell: bash
         env:
@@ -293,6 +489,54 @@ jobs:
             );
           }
 
+          const privacyApiBase =
+            "https://api.cloudflare.com/client/v4/accounts/" +
+            accountId +
+            "/r2/buckets/" +
+            encodeURIComponent(bucketName);
+          const privacyHeaders = {
+            Accept: "application/json",
+            Authorization: "Bearer " + apiToken,
+          };
+
+          async function readPrivacy(path) {
+            const response = await fetch(privacyApiBase + path, {
+              method: "GET",
+              headers: privacyHeaders,
+              cache: "no-store",
+              redirect: "error",
+              signal: AbortSignal.timeout(15_000),
+            });
+            let body;
+            try {
+              body = await response.json();
+            } catch {
+              throw new Error("Cloudflare R2 privacy response is invalid.");
+            }
+            if (!response.ok || body?.success !== true) {
+              throw new Error("Cloudflare R2 privacy verification failed.");
+            }
+            return body.result;
+          }
+
+          async function requirePrivateBucket() {
+          const [managed, custom] = await Promise.all([
+            readPrivacy("/domains/managed"),
+            readPrivacy("/domains/custom"),
+          ]);
+          if (
+            managed?.enabled !== false ||
+            !Array.isArray(custom?.domains) ||
+            custom.domains.length !== 0
+          ) {
+            throw new Error(
+              "The exact R2 bucket did not prove private managed and custom domains.",
+            );
+          }
+          }
+
+          await requirePrivateBucket();
+
           const before = await readCorsRules();
           if (
             before.length > 1 ||
@@ -322,47 +566,7 @@ jobs:
             throw new Error("R2 CORS verification failed.");
           }
 
-          const privacyApiBase =
-            "https://api.cloudflare.com/client/v4/accounts/" +
-            accountId +
-            "/r2/buckets/" +
-            encodeURIComponent(bucketName);
-          const privacyHeaders = {
-            Accept: "application/json",
-            Authorization: "Bearer " + apiToken,
-          };
-
-          async function readPrivacy(path) {
-            const response = await fetch(privacyApiBase + path, {
-              method: "GET",
-              headers: privacyHeaders,
-              cache: "no-store",
-            });
-            let body;
-            try {
-              body = await response.json();
-            } catch {
-              throw new Error("Cloudflare R2 privacy response is invalid.");
-            }
-            if (!response.ok || body?.success !== true) {
-              throw new Error("Cloudflare R2 privacy verification failed.");
-            }
-            return body.result;
-          }
-
-          const [managed, custom] = await Promise.all([
-            readPrivacy("/domains/managed"),
-            readPrivacy("/domains/custom"),
-          ]);
-          if (
-            managed?.enabled !== false ||
-            !Array.isArray(custom?.domains) ||
-            custom.domains.length !== 0
-          ) {
-            throw new Error(
-              "R2 bucket privacy changed while configuring browser upload CORS.",
-            );
-          }
+          await requirePrivateBucket();
 
           const presigned = await getSignedUrl(
             s3,
@@ -420,44 +624,6 @@ jobs:
             "Configured and verified exact-origin private R2 browser PUT CORS.",
           );
           NODE
-      - name: Verify deployment is ready and private
-        shell: bash
-        env:
-          PREVIEW_URL: ${{ steps.deploy.outputs.url }}
-        run: |
-          vercel inspect "${PREVIEW_URL}" \
-            --wait --timeout=10m --token="${VERCEL_TOKEN}"
-          headers="$(mktemp)"
-          trap 'rm -f "${headers}"' EXIT
-          status="$(curl --silent --show-error --output /dev/null \
-            --dump-header "${headers}" \
-            --write-out '%{http_code}' "${PREVIEW_URL}/")"
-          case "${status}" in
-            401|403) ;;
-            302|303|307|308)
-              location="$(awk '
-                BEGIN { IGNORECASE = 1 }
-                /^location:/ {
-                  sub(/^[^:]*:[[:space:]]*/, "")
-                  sub(/\r$/, "")
-                  print
-                  exit
-                }
-              ' "${headers}")"
-              case "${location}" in
-                https://vercel.com/login*|https://vercel.com/sso-api*) ;;
-                *)
-                  echo "The Preview redirected without a verified Vercel authentication challenge."
-                  exit 1
-                  ;;
-              esac
-              ;;
-            *)
-              echo "The Preview did not fail closed to an unauthenticated request (HTTP ${status})."
-              exit 1
-              ;;
-          esac
-          echo "Verified the Preview is ready and unauthenticated access is blocked."
       - name: Prove exact main remained unchanged
         if: always()
         shell: bash

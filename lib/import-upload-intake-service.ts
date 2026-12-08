@@ -284,11 +284,18 @@ function validateReservation(
   };
 }
 
-function requestFingerprint(input: {
+export function importUploadRequestFingerprint(input: {
   idempotencyKey: string;
   files: readonly ImportUploadCandidate[];
 }): string {
-  return createHash("sha256").update(JSON.stringify(input)).digest("hex");
+  const idempotencyKey = requireSafeIdentifier(
+    input.idempotencyKey,
+    "idempotencyKey",
+  );
+  const files = validateCandidates(input.files);
+  return createHash("sha256")
+    .update(JSON.stringify({ idempotencyKey, files }))
+    .digest("hex");
 }
 
 export const unavailableImportUploadIntakeCapabilities: ImportUploadIntakeCapabilities =
@@ -335,7 +342,7 @@ export async function beginPrivateImportUpload(
     input.now.getTime() + input.targetLifetimeMilliseconds,
   ).toISOString();
   const files = validateCandidates(input.files);
-  const fingerprint = requestFingerprint({ idempotencyKey, files });
+  const fingerprint = importUploadRequestFingerprint({ idempotencyKey, files });
   const totalByteLength = files.reduce(
     (total, file) => total + file.byteLength,
     0,

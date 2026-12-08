@@ -210,14 +210,14 @@ function redact(text, sensitiveValues) {
   return result;
 }
 
-function metadataUrl(environment, suffix = "") {
+function metadataUrl(environment) {
   const projectId = encodeURIComponent(
     requiredValue(environment, "VERCEL_PROJECT_ID"),
   );
   const organizationId = encodeURIComponent(
     requiredValue(environment, "VERCEL_ORG_ID"),
   );
-  return `https://api.vercel.com/v9/projects/${projectId}/env${suffix}?teamId=${organizationId}`;
+  return `https://api.vercel.com/v9/projects/${projectId}/env?teamId=${organizationId}&decrypt=false`;
 }
 
 async function readJsonResponse(response, action) {
@@ -278,6 +278,7 @@ export async function preflightVercelPreviewAccess({
 
   try {
     const entries = await fetchEnvironmentMetadata(environment, fetcher);
+    requireExistingClerkPreviewBindings(entries);
     return { environmentVariableCount: entries.length };
   } catch (error) {
     const detail = error instanceof Error ? error.message : String(error);
@@ -285,29 +286,17 @@ export async function preflightVercelPreviewAccess({
   }
 }
 
-async function extendInheritedBindings(environment, fetcher, entries) {
-  const token = requiredValue(environment, "VERCEL_TOKEN");
+function requireExistingClerkPreviewBindings(entries) {
   for (const key of INHERITED_PRODUCTION_KEYS) {
-    const entry = selectInheritedEntry(entries, key);
-    if (hasTarget(entry, "preview")) {
-      continue;
+    const inheritedEntry = selectInheritedEntry(entries, key);
+    const previewMatches = entries.filter(
+      (entry) => entry?.key === key && hasTarget(entry, "preview"),
+    );
+    if (previewMatches.length !== 1 || previewMatches[0] !== inheritedEntry) {
+      throw new Error(
+        `${key} must already share its unbranched Production binding with Preview; missing, separate, or shadowed Preview bindings are not changed`,
+      );
     }
-    const targets = [...new Set([...entry.target, "preview"])];
-    const response = await fetcher(
-      metadataUrl(environment, `/${encodeURIComponent(entry.id)}`),
-      {
-        method: "PATCH",
-        headers: {
-          Authorization: `Bearer ${token}`,
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({ target: targets }),
-      },
-    );
-    await readJsonResponse(
-      response,
-      `Vercel Preview scope extension for ${key}`,
-    );
   }
 }
 
@@ -328,9 +317,8 @@ export async function syncPreviewEnvironment({
 
   try {
     let entries = await fetchEnvironmentMetadata(environment, fetcher);
+    requireExistingClerkPreviewBindings(entries);
     if (!validateOnly) {
-      await extendInheritedBindings(environment, fetcher, entries);
-
       for (const entry of specification) {
         const sensitivityArguments =
           entry.visibility === "secret" ? ["--sensitive"] : [];
@@ -362,12 +350,10 @@ export async function syncPreviewEnvironment({
         }
       }
       entries = await fetchEnvironmentMetadata(environment, fetcher);
+      requireExistingClerkPreviewBindings(entries);
     }
 
-    for (const key of [
-      ...INHERITED_PRODUCTION_KEYS,
-      ...specification.map(({ name }) => name),
-    ]) {
+    for (const { name: key } of specification) {
       const matches = entries.filter(
         (entry) =>
           entry &&

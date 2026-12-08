@@ -1,3 +1,5 @@
+import { SingleRaceMergePreview } from "@/components/single-race-merge-preview";
+import { singleRaceMergePreviewEnabled } from "@/lib/single-race-merge-preview-policy";
 import { ImportWorkspacePanel } from "@/components/import-workspace";
 import { RaceMergeSourceEvidenceUploader } from "@/components/race-merge-source-evidence-uploader";
 import { authenticatedClerkOwnerId } from "@/lib/clerk-owner-session";
@@ -60,6 +62,10 @@ export default async function ImportsPage() {
         }
         workspace={state.workspace}
       />
+      {state.connectionStatus === "read_model_connected" &&
+      singleRaceMergePreviewEnabled(process.env) ? (
+        <SingleRaceMergePreview />
+      ) : null}
       {state.connectionStatus === "read_model_connected" ? (
         <RaceMergeSourceEvidenceUploader />
       ) : null}
