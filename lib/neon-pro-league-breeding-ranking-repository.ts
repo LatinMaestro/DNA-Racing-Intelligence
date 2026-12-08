@@ -596,10 +596,10 @@ function configured(value: string | undefined): string | null {
 
 export function neonProLeagueBreedingRankingReadRepositoryFromEnvironment(
   environment: Readonly<{
-    databaseUrl?: string;
-    databaseOwnerId?: string;
-    ownerId?: string;
-    runtimeRole?: string;
+    databaseUrl?: string | undefined;
+    databaseOwnerId?: string | undefined;
+    ownerId?: string | undefined;
+    runtimeRole?: string | undefined;
   }>,
   sessionFactory?: NeonImportPersistenceSessionFactory,
 ): BreedingRankingRepository {

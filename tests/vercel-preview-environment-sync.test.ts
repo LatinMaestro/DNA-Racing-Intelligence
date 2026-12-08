@@ -55,6 +55,20 @@ const inheritedEntries = [
   },
 ];
 
+const sharedClerkEntries = inheritedEntries.map((entry) => ({
+  ...entry,
+  target: ["production", "preview"],
+}));
+
+const directPreviewEntries = previewEnvironmentSpecification(
+  validEnvironment,
+).map(({ name }, index) => ({
+  id: `preview_${index}`,
+  key: name,
+  target: ["preview"],
+  gitBranch: null,
+}));
+
 function response(payload: unknown, status = 200) {
   return new Response(JSON.stringify(payload), {
     status,
@@ -65,7 +79,7 @@ function response(payload: unknown, status = 200) {
 describe("Vercel Preview environment synchronization", () => {
   it("preflights read-only project environment access without requiring downstream provider settings", async () => {
     const fetcher = vi.fn<PreviewEnvironmentFetcher>(async () =>
-      response({ envs: inheritedEntries }),
+      response({ envs: sharedClerkEntries }),
     );
 
     await expect(
@@ -81,7 +95,7 @@ describe("Vercel Preview environment synchronization", () => {
 
     expect(fetcher).toHaveBeenCalledTimes(1);
     expect(fetcher.mock.calls[0]?.[0]).toBe(
-      "https://api.vercel.com/v9/projects/prj_example/env?teamId=team_example",
+      "https://api.vercel.com/v9/projects/prj_example/env?teamId=team_example&decrypt=false",
     );
     expect(fetcher.mock.calls[0]?.[1]?.method).toBeUndefined();
   });
@@ -150,7 +164,7 @@ describe("Vercel Preview environment synchronization", () => {
     ]);
   });
 
-  it("extends existing Clerk bindings without reading their values and transfers Preview-only values over stdin", async () => {
+  it("leaves existing Clerk bindings untouched and transfers Preview-only values over stdin", async () => {
     const runner = vi.fn<PreviewEnvironmentRunner>(() => ({
       status: 0,
       stdout: "",
@@ -158,30 +172,13 @@ describe("Vercel Preview environment synchronization", () => {
     }));
     let metadataReads = 0;
     const fetcher = vi.fn<PreviewEnvironmentFetcher>(async (_input, init) => {
-      if (init?.method === "PATCH") {
-        const body = JSON.parse(String(init.body)) as { target: string[] };
-        expect(body).toEqual({ target: ["production", "preview"] });
-        expect(body).not.toHaveProperty("value");
-        return response({});
-      }
+      expect(init?.method).toBeUndefined();
+      expect(init?.body).toBeUndefined();
       metadataReads += 1;
-      if (metadataReads === 1) {
-        return response({ envs: inheritedEntries });
-      }
       return response({
         envs: [
-          ...inheritedEntries.map((entry) => ({
-            ...entry,
-            target: ["production", "preview"],
-          })),
-          ...previewEnvironmentSpecification(validEnvironment).map(
-            ({ name }, index) => ({
-              id: `preview_${index}`,
-              key: name,
-              target: ["preview"],
-              gitBranch: null,
-            }),
-          ),
+          ...sharedClerkEntries,
+          ...(metadataReads === 1 ? [] : directPreviewEntries),
         ],
       });
     });
@@ -194,7 +191,7 @@ describe("Vercel Preview environment synchronization", () => {
 
     expect(result).toHaveLength(25);
     expect(runner).toHaveBeenCalledTimes(23);
-    expect(fetcher).toHaveBeenCalledTimes(4);
+    expect(fetcher).toHaveBeenCalledTimes(2);
     for (const [index, call] of runner.mock.calls.entries()) {
       expect(call[0]).toBe("vercel");
       expect(call[1]).toContain("preview");
@@ -219,20 +216,7 @@ describe("Vercel Preview environment synchronization", () => {
     const runner = vi.fn<PreviewEnvironmentRunner>();
     const fetcher = vi.fn<PreviewEnvironmentFetcher>(async () =>
       response({
-        envs: [
-          ...inheritedEntries.map((entry) => ({
-            ...entry,
-            target: ["production", "preview"],
-          })),
-          ...previewEnvironmentSpecification(validEnvironment).map(
-            ({ name }, index) => ({
-              id: `preview_${index}`,
-              key: name,
-              target: ["preview"],
-              gitBranch: null,
-            }),
-          ),
-        ],
+        envs: [...sharedClerkEntries, ...directPreviewEntries],
       }),
     );
 
@@ -247,6 +231,80 @@ describe("Vercel Preview environment synchronization", () => {
     expect(runner).not.toHaveBeenCalled();
     expect(fetcher).toHaveBeenCalledTimes(1);
     expect(fetcher.mock.calls[0]?.[1]?.method).toBeUndefined();
+  });
+
+  it.each([
+    ["both keys are only in Production", inheritedEntries],
+    [
+      "the second key is only in Production",
+      [sharedClerkEntries[0], inheritedEntries[1]],
+    ],
+    [
+      "different Production and Preview entries exist",
+      [
+        ...inheritedEntries,
+        {
+          ...inheritedEntries[0],
+          id: "split_publishable",
+          target: ["preview"],
+        },
+      ],
+    ],
+    [
+      "a branch-specific Preview override shadows the shared entry",
+      [
+        ...sharedClerkEntries,
+        {
+          ...sharedClerkEntries[1],
+          id: "branch_secret",
+          target: ["preview"],
+          gitBranch: "main",
+        },
+      ],
+    ],
+  ])("does not write bindings if %s", async (_case, envs) => {
+    const runner = vi.fn<PreviewEnvironmentRunner>();
+    const fetcher = vi.fn<PreviewEnvironmentFetcher>(async () =>
+      response({ envs }),
+    );
+
+    await expect(
+      preflightVercelPreviewAccess({ environment: validEnvironment, fetcher }),
+    ).rejects.toThrow("must already share its unbranched Production binding");
+    await expect(
+      syncPreviewEnvironment({
+        environment: validEnvironment,
+        fetcher,
+        runner,
+      }),
+    ).rejects.toThrow("must already share its unbranched Production binding");
+
+    expect(runner).not.toHaveBeenCalled();
+    expect(fetcher).toHaveBeenCalledTimes(2);
+    for (const [, init] of fetcher.mock.calls)
+      expect(init?.method).toBeUndefined();
+  });
+
+  it("fails validation if an existing Clerk binding changes during synchronization", async () => {
+    const runner = vi.fn<PreviewEnvironmentRunner>(() => ({ status: 0 }));
+    const fetcher = vi
+      .fn<PreviewEnvironmentFetcher>()
+      .mockResolvedValueOnce(response({ envs: sharedClerkEntries }))
+      .mockResolvedValueOnce(
+        response({ envs: [...inheritedEntries, ...directPreviewEntries] }),
+      );
+
+    await expect(
+      syncPreviewEnvironment({
+        environment: validEnvironment,
+        fetcher,
+        runner,
+      }),
+    ).rejects.toThrow("must already share its unbranched Production binding");
+    for (const [, args] of runner.mock.calls) {
+      expect(args).not.toContain("NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY");
+      expect(args).not.toContain("CLERK_SECRET_KEY");
+    }
   });
 
   it("fails closed for a Production database, missing owner, or disabled Preview", () => {
